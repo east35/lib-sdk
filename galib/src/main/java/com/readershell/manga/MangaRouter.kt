@@ -31,6 +31,7 @@ class MangaRouter(
 
     private val libraryCacheFile: File by lazy { File(ctx.filesDir, "manga_library_cache.json") }
     private val progressCacheFile: File by lazy { File(ctx.filesDir, "manga_progress_cache.json") }
+    private val panelDetector: PanelDetector by lazy { PanelDetector(ctx) }
 
     override fun route(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response? {
         val uri = session.uri
@@ -42,6 +43,10 @@ class MangaRouter(
                 handleChapters(uri.removePrefix("/api/series/").removeSuffix("/chapters"))
             uri.startsWith("/api/series/") && uri.endsWith("/pages") && session.method == NanoHTTPD.Method.GET ->
                 handlePages(uri)
+            uri.startsWith("/api/series/") && uri.contains("/page/") &&
+                    session.parameters["panels"]?.firstOrNull() == "1" &&
+                    session.method == NanoHTTPD.Method.GET ->
+                handlePanelFrames(uri, session)
             uri.startsWith("/api/series/") && uri.contains("/page/") && session.method == NanoHTTPD.Method.GET ->
                 handlePage(uri, session)
             uri == "/api/progress" && session.method == NanoHTTPD.Method.GET ->
@@ -67,9 +72,13 @@ class MangaRouter(
         val series = root?.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name } ?: emptyList()
         val arr = JSONArray()
         for (dir in series) {
-            if (dir.listFiles()?.any { it.isFile && it.extension.lowercase() == "cbz" } == true) {
-                arr.put(JSONObject().put("name", dir.name).put("offline", true))
-            }
+            val count = dir.listFiles()?.count { it.isFile && it.extension.equals("cbz", ignoreCase = true) } ?: 0
+            if (count == 0) continue
+            arr.put(JSONObject()
+                .put("name", dir.name)
+                .put("title", dir.name.replace('-', ' '))
+                .put("chapter_count", count)
+                .put("offline", true))
         }
         return JSONObject().put("series", arr).toString()
     }
@@ -107,19 +116,10 @@ class MangaRouter(
     }
 
     private fun handlePage(uri: String, session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response? {
-        val prefix = "/api/series/"
-        val chapterMarker = "/chapters/"
-        val pageMarker = "/page/"
-        val body = uri.removePrefix(prefix)
-        val chapterIdx = body.indexOf(chapterMarker)
-        val pageIdx = body.indexOf(pageMarker)
-        if (chapterIdx < 0 || pageIdx < 0 || pageIdx <= chapterIdx) return null
-        val series = MangaConfig.decodePathPart(body.substring(0, chapterIdx))
-        val chapter = MangaConfig.decodePathPart(body.substring(chapterIdx + chapterMarker.length, pageIdx))
-        val idx = body.substring(pageIdx + pageMarker.length).toIntOrNull() ?: return null
-        val file = chapterFile(series, chapter) ?: return null
+        val ref = parsePageUri(uri) ?: return null
+        val file = chapterFile(ref.series, ref.chapter) ?: return null
         val names = pageNames(file)
-        val name = names.getOrNull(idx) ?: return NanoHTTPD.newFixedLengthResponse(
+        val name = names.getOrNull(ref.index) ?: return NanoHTTPD.newFixedLengthResponse(
             NanoHTTPD.Response.Status.NOT_FOUND,
             "application/json",
             """{"ok":false,"error":"page not found"}""",
@@ -138,6 +138,35 @@ class MangaRouter(
                 bytes.size.toLong(),
             )
         }
+    }
+
+    private fun handlePanelFrames(
+        uri: String,
+        session: NanoHTTPD.IHTTPSession,
+    ): NanoHTTPD.Response? {
+        val ref = parsePageUri(uri) ?: return null
+        val file = chapterFile(ref.series, ref.chapter) ?: return null
+        val names = pageNames(file)
+        val name = names.getOrNull(ref.index) ?: return NanoHTTPD.newFixedLengthResponse(
+            NanoHTTPD.Response.Status.NOT_FOUND,
+            "application/json",
+            """{"ok":false,"error":"page not found"}""",
+        )
+        val raw = ZipFile(file).use { zip ->
+            val entry = zip.getEntry(name) ?: return null
+            zip.getInputStream(entry).use { it.readBytes() }
+        }
+        val page = if (session.parameters["crop"]?.firstOrNull() == "1") {
+            autocropPage(raw)?.first ?: raw
+        } else raw
+
+        val body = try {
+            panelDetector.framesJson(page)
+        } catch (e: Exception) {
+            Log.w(TAG, "panel detection failed for ${ref.series}/${ref.chapter}/${ref.index}", e)
+            """{"frames":[]}"""
+        }
+        return json(body)
     }
 
     // Kotlin port of manga-library/app.py:autocrop_page. Trims near-uniform
@@ -214,6 +243,23 @@ class MangaRouter(
         return ChapterRef(
             MangaConfig.decodePathPart(body.substring(0, idx)),
             MangaConfig.decodePathPart(body.substring(idx + marker.length)),
+        )
+    }
+
+    private fun parsePageUri(uri: String): PageRef? {
+        val prefix = "/api/series/"
+        val chapterMarker = "/chapters/"
+        val pageMarker = "/page/"
+        if (!uri.startsWith(prefix)) return null
+        val body = uri.removePrefix(prefix)
+        val chapterIdx = body.indexOf(chapterMarker)
+        val pageIdx = body.indexOf(pageMarker)
+        if (chapterIdx < 0 || pageIdx < 0 || pageIdx <= chapterIdx) return null
+        val index = body.substring(pageIdx + pageMarker.length).toIntOrNull() ?: return null
+        return PageRef(
+            MangaConfig.decodePathPart(body.substring(0, chapterIdx)),
+            MangaConfig.decodePathPart(body.substring(chapterIdx + chapterMarker.length, pageIdx)),
+            index,
         )
     }
 
@@ -425,6 +471,7 @@ class MangaRouter(
     )
 
     private data class ChapterRef(val series: String, val chapter: String)
+    private data class PageRef(val series: String, val chapter: String, val index: Int)
 
     companion object {
         private const val TAG = "MangaShellRouter"

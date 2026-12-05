@@ -7,7 +7,8 @@ import java.net.URLEncoder
 class MangaConfig(override val cloudBaseUrl: String) : AppConfig {
     override val authPasswordKey = "MANGA_DL_PASSWORD"
     override val indexedExtensions = setOf("cbz")
-    override val proxyPort = 38766
+    override val proxyPort = BuildConfig.PROXY_PORT
+    override val appBundleId = "galib"
 
     override fun contentIdFor(relativePosixPath: String): String = relativePosixPath
 
