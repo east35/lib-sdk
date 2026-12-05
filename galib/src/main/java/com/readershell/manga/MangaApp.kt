@@ -13,6 +13,8 @@ import com.readershell.core.CloudClient
 import com.readershell.core.LocalIndex
 import com.readershell.core.ProgressQueue
 import com.readershell.core.ProxyServer
+import com.readershell.core.Reachability
+import com.readershell.core.WebBundleUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,6 +36,8 @@ class MangaApp : Application() {
         private set
     var router: MangaRouter? = null
         private set
+    var updater: WebBundleUpdater? = null
+        private set
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -42,7 +46,7 @@ class MangaApp : Application() {
         prefs = getSharedPreferences("manga_shell", Context.MODE_PRIVATE)
         auth = Auth(this, namespace = "manga")
         queue = ProgressQueue(this, namespace = "manga")
-        if (isConfigured()) reload()
+        if (isConfigured()) reload(coldStart = true)
         registerConnectivityFlush()
     }
 
@@ -58,6 +62,7 @@ class MangaApp : Application() {
                     val r = router ?: return@launch
                     val n = r.flushDirty()
                     if (n > 0) Log.i(TAG, "auto-flushed $n dirty progress row(s) on connectivity")
+                    updater?.checkForUpdate()
                 }
             }
         })
@@ -71,24 +76,32 @@ class MangaApp : Application() {
         return true
     }
 
-    fun reload() {
+    fun reload(coldStart: Boolean = false) {
         proxy?.stop()
 
         val url = prefs.getString(KEY_CLOUD_URL, null)
             ?: error("reload() called without a cloud URL set")
         val cfg = MangaConfig(url)
         val c = CloudClient(cfg, auth)
+        val upd = cfg.appBundleId?.let { WebBundleUpdater(this, c, cfg.cloudBaseUrl, it) }
+        if (coldStart) upd?.activatePending()
         val idx = LocalIndex(cfg).apply {
             prefs.getString(KEY_LOCAL_ROOT, null)?.takeIf { it.isNotEmpty() }?.let { setRoot(it) }
         }
         val r = MangaRouter(this, c, idx, queue, cfg.cloudBaseUrl)
-        val p = ProxyServer(this, cfg, c, assets, r).also { it.start() }
+        val activeWebRoot = upd?.activeRoot()
+        val p = ProxyServer(this, cfg, c, assets, r, webRoot = { activeWebRoot }).also { it.start() }
 
         config = cfg
         cloud = c
         index = idx
         router = r
         proxy = p
+        updater = upd
+
+        if (coldStart && upd != null) ioScope.launch {
+            if (Reachability.isOnline(this@MangaApp)) upd.checkForUpdate()
+        }
     }
 
     companion object {

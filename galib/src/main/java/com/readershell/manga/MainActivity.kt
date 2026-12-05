@@ -211,7 +211,9 @@ class MainActivity : Activity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
-        if (code != KeyEvent.KEYCODE_VOLUME_DOWN && code != KeyEvent.KEYCODE_VOLUME_UP) {
+        if (!::webView.isInitialized ||
+            (code != KeyEvent.KEYCODE_VOLUME_DOWN && code != KeyEvent.KEYCODE_VOLUME_UP)
+        ) {
             return super.dispatchKeyEvent(event)
         }
         when (event.action) {
@@ -226,8 +228,18 @@ class MainActivity : Activity() {
                 keyDown = false
                 mainHandler.removeCallbacks(longPressRunnable)
                 if (!longPressFired) {
-                    val dir = if (code == KeyEvent.KEYCODE_VOLUME_DOWN) "next" else "prev"
-                    webView.evaluateJavascript("window.mangaTurnPage && window.mangaTurnPage('$dir')", null)
+                    val forward = code == KeyEvent.KEYCODE_VOLUME_DOWN
+                    val direction = if (forward) "next" else "prev"
+                    val key = if (forward) "ArrowLeft" else "ArrowRight"
+                    // A cached web bundle may predate the hardware button hook.
+                    webView.evaluateJavascript(
+                        """if (typeof window.mangaTurnPage === 'function') {
+                            window.mangaTurnPage('$direction');
+                        } else {
+                            document.dispatchEvent(new KeyboardEvent('keydown', {key: '$key'}));
+                        }""",
+                        null,
+                    )
                 }
             }
         }
