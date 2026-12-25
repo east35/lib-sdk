@@ -88,6 +88,8 @@ class MainActivity : Activity() {
                 view?.evaluateJavascript(SHELL_SETTINGS_BUTTON_JS, null)
                 view?.evaluateJavascript(APPLY_UPDATE_BRIDGE_JS, null)
                 pushOnlineState(isOnline())
+                // At the start the answer about updates is there before the library is.
+                offerUpdate()
             }
         }
         registerNetworkCallback()
