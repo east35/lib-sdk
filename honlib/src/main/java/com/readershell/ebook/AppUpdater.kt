@@ -118,6 +118,8 @@ class AppUpdater(
             }
             if (done != r.size || digest.digest().joinToString("") { "%02x".format(it) } != r.sha) {
                 part.delete()
+                // Or the release was replaced: look it up again before the next try.
+                prefs.edit().remove("checked").apply()
                 throw Refused("The update arrived damaged. Try again.")
             }
             if (!part.renameTo(apk)) throw IOException("could not keep the update")

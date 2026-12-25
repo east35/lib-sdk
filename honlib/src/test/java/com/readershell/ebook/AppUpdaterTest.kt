@@ -102,6 +102,17 @@ class AppUpdaterTest {
         assertEquals(0, File(ctx.cacheDir, "updates").listFiles()!!.size)
     }
 
+    @Test fun aReplacedReleaseIsLookedUpAgain() {
+        publish(6)
+        val u = updater()
+        u.check()
+        apk[5] = 99
+        assertThrows(AppUpdater.Refused::class.java) { u.download(u.available()!!) }
+        releases.clear(); publish(6)
+        u.check()
+        assertArrayEquals(apk, u.download(u.available()!!).readBytes())
+    }
+
     @Test fun noAnswerForgetsNothingAndIsTriedAgain() {
         publish(6)
         updater().check()
