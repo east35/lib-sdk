@@ -111,6 +111,25 @@ class SetupActivity : AppCompatActivity() {
         if (s != null && s.saved < s.wanted) books.postDelayed(again, 2_000)
     }
 
-    override fun onResume() { super.onResume(); showBooks() }
+    private fun showVersion(checked: Boolean? = null) {
+        val release = app.appUpdater.available()
+        findViewById<TextView>(R.id.version).text = "Version ${BuildConfig.VERSION_NAME}." + when {
+            release != null -> " Version ${release.name} is ready."
+            checked == true -> " This is the newest."
+            checked == false -> " Updates can't be looked up right now."
+            else -> ""
+        }
+        val button = findViewById<Button>(R.id.update)
+        button.isEnabled = true
+        button.text = if (release != null) "Update" else "Look for updates"
+        button.setOnClickListener {
+            if (release != null) UpdateDialogs.install(this, app.appUpdater, release) else {
+                button.isEnabled = false
+                app.checkForNewApp(force = true) { if (!isDestroyed) showVersion(it) }
+            }
+        }
+    }
+
+    override fun onResume() { super.onResume(); showBooks(); showVersion() }
     override fun onPause() { books.removeCallbacks(again); super.onPause() }
 }

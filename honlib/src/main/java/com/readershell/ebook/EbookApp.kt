@@ -30,6 +30,8 @@ class EbookApp : Application() {
 
     lateinit var prefs: SharedPreferences
     lateinit var auth: Auth
+    /** Newer versions of the app itself. [updater] is about the pages. */
+    lateinit var appUpdater: AppUpdater
 
     var config: EbookConfig? = null
         private set
@@ -56,16 +58,12 @@ class EbookApp : Application() {
         super.onCreate()
         prefs = getSharedPreferences("ebook_shell", Context.MODE_PRIVATE)
         auth = Auth(this, namespace = "ebook")
+        appUpdater = AppUpdater(this, BuildConfig.UPDATE_FEED, BuildConfig.UPDATE_MANIFEST, BuildConfig.VERSION_CODE)
         // coldStart: promote any bundle downloaded last session before we serve.
         if (isConfigured()) reload(coldStart = true)
         registerConnectivityFlush()
     }
 
-    /**
-     * Watch network state. Each time the device gains a validated internet
-     * connection, try to push any dirty progress rows and unsent journal
-     * changes to cloud. Cheap if nothing's dirty.
-     */
     private fun onUnmeteredNetwork(): Boolean {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         return cm.getNetworkCapabilities(cm.activeNetwork)
@@ -88,6 +86,11 @@ class EbookApp : Application() {
         return listed && saved && !r.isWaiting()
     }
 
+    /**
+     * Watch network state. Each time the device gains a validated internet
+     * connection, try to push any dirty progress rows and unsent journal
+     * changes to cloud. Cheap if nothing's dirty.
+     */
     private fun registerConnectivityFlush() {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val req = NetworkRequest.Builder()
@@ -105,6 +108,7 @@ class EbookApp : Application() {
                     // Regaining connectivity is a natural moment to pull a newer
                     // web bundle. It remains staged until launch or explicit apply.
                     updater?.checkForUpdate()
+                    appUpdater.check()
                 }
             }
         })
@@ -181,6 +185,14 @@ class EbookApp : Application() {
             }.onFailure { Log.w(TAG, "could not apply web bundle", it) }
                 .getOrDefault(false)
             withContext(Dispatchers.Main) { onComplete(applied) }
+        }
+    }
+
+    /** Look for a newer app, unless that was done lately. [onDone] runs on the main thread. */
+    fun checkForNewApp(force: Boolean = false, onDone: (Boolean) -> Unit) {
+        ioScope.launch {
+            val looked = appUpdater.check(force)
+            withContext(Dispatchers.Main) { onDone(looked) }
         }
     }
 

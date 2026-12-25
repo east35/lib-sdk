@@ -1,0 +1,50 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The HonLib that this app is tested with. Back to main once it is merged there.
+  HONLIB_REF: feat/v2-dependable-places
+
+jobs:
+  app:
+    name: Android app with a real HonLib
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: lib-sdk
+      - uses: actions/checkout@v7
+        with:
+          repository: east35/HonLib
+          ref: ${{ env.HONLIB_REF }}
+          path: HonLib
+      - name: Fetch the reader
+        run: git submodule update --init static/vendor/foliate-js
+        working-directory: HonLib
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r HonLib/requirements.txt
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - name: Test and build
+        working-directory: lib-sdk
+        run: |
+          export HONLIB_PYTHON="$(command -v python)"
+          ./gradlew --console=plain :core:testDebugUnitTest :honlib:testDebugUnitTest \
+            :honlib:assembleDebug -PidSuffix=.test :galib:assembleDebug

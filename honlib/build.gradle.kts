@@ -19,17 +19,24 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.readershell.ebook"
+        // Up to 0.4.0 this was com.readershell.ebook. That app stays installed as
+        // the way back, so this one has an id, a proxy port and storage of its own.
+        applicationId = "com.readershell.honlib"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 5
+        versionName = (findProperty("versionName") as String?) ?: "0.5.0"
         idSuffix?.let { applicationIdSuffix = it }
         // Its own proxy port too, so both apps can be running at once.
-        buildConfigField("int", "PROXY_PORT", if (idSuffix != null) "38766" else "38765")
+        buildConfigField("int", "PROXY_PORT", if (idSuffix != null) "38766" else "38767")
         // A build beside the released one is the test app. It has its own icon and
         // talks only to a server that says it is a test copy.
         buildConfigField("boolean", "TEST_APP", "${idSuffix != null}")
+        // Where updates are found. The test app has releases of its own.
+        val updateFeed = (findProperty("updateFeed") as String?)
+            ?: "https://api.github.com/repos/east35/lib-sdk/releases?per_page=30"
+        buildConfigField("String", "UPDATE_FEED", "\"$updateFeed\"")
+        buildConfigField("String", "UPDATE_MANIFEST", if (idSuffix != null) "\"honlib-test.json\"" else "\"honlib.json\"")
         manifestPlaceholders["appIcon"] = if (idSuffix != null) "@mipmap/ic_launcher_test" else "@mipmap/ic_launcher"
         // Two icons called "HonLib" would be indistinguishable on the launcher.
         manifestPlaceholders["appLabel"] = if (idSuffix != null) "HonLib Test" else "@string/app_name"

@@ -97,9 +97,13 @@ class WebBundleUpdater(
      * Ask the backend for the latest bundle and stage it as pending if it's
      * newer than what's active/pending. Network + disk work — call off the main
      * thread. Never throws.
+     *
+     * One at a time in the whole app: saving the setup makes a new updater while
+     * a check by the one before may still be writing the same files.
      */
-    @Synchronized
-    fun checkForUpdate() {
+    fun checkForUpdate() = synchronized(CHECK_LOCK) { check() }
+
+    private fun check() {
         try {
             val manifest = fetchManifest() ?: return
             val version = manifest.optString("bundleVersion")
@@ -146,7 +150,9 @@ class WebBundleUpdater(
         if (sha256Hex(bytes) != version) { setResult("Checksum mismatch for ${short(version)}"); return false }
 
         versionsDir.mkdirs()
-        val tmp = File(versionsDir, ".tmp-$version").apply { deleteRecursively() }
+        // Whatever an earlier download left behind when the app was closed.
+        versionsDir.listFiles()?.forEach { if (it.name.startsWith(".tmp-")) it.deleteRecursively() }
+        val tmp = File(versionsDir, ".tmp-$version")
         try {
             if (!unzip(bytes, tmp)) { setResult("Corrupt bundle ${short(version)}"); return false }
             if (!File(tmp, "index.html").isFile) {
@@ -217,6 +223,7 @@ class WebBundleUpdater(
          */
         const val SHELL_API_VERSION = 1
 
+        private val CHECK_LOCK = Any()
         private const val KEY_ACTIVE = "active"
         private const val KEY_PENDING = "pending"
         private const val KEY_LAST_RESULT = "last_result"

@@ -208,11 +208,24 @@ class MainActivity : Activity() {
         val app = application as EbookApp
         app.onPasswordRefused = { mainHandler.post(::askForPassword) }
         if (app.cloud?.passwordRefused == true) askForPassword() else askAboutGoneBooks()
+        app.checkForNewApp { offerUpdate() }
     }
 
     override fun onPause() {
         (application as EbookApp).onPasswordRefused = null
         super.onPause()
+    }
+
+    /** Only in the library: nobody wants this in the middle of a page. */
+    private fun offerUpdate() {
+        if (isFinishing || isDestroyed) return
+        val updater = (application as EbookApp).appUpdater
+        val release = updater.toOffer() ?: return
+        webView.evaluateJavascript("!!document.querySelector('#reader.hidden, #reader[hidden]')") { inLibrary ->
+            if (inLibrary != "true" || asking || !hasWindowFocus() || isFinishing || isDestroyed) return@evaluateJavascript
+            asking = true
+            UpdateDialogs.offer(this, updater, release) { asking = false }
+        }
     }
 
     /** Many books vanishing at once may be a mistake on the server, so ask. */

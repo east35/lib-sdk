@@ -73,5 +73,18 @@
             android:layout_height="wrap_content"
             android:paddingTop="16dp"
             android:accessibilityLiveRegion="polite" />
+
+        <TextView
+            android:id="@+id/version"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:accessibilityLiveRegion="polite"
+            android:paddingTop="32dp" />
+        <Button
+            android:id="@+id/update"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Look for updates" />
     </LinearLayout>
 </ScrollView>
