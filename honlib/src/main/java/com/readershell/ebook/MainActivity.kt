@@ -226,7 +226,7 @@ class MainActivity : Activity() {
         val updater = (application as EbookApp).appUpdater
         val release = updater.toOffer() ?: return
         webView.evaluateJavascript("!!document.querySelector('#reader.hidden, #reader[hidden]')") { inLibrary ->
-            if (inLibrary != "true" || asking || !hasWindowFocus() || isFinishing || isDestroyed) return@evaluateJavascript
+            if (inLibrary != "true" || asking || isFinishing || isDestroyed) return@evaluateJavascript
             asking = true
             UpdateDialogs.offer(this, updater, release) { asking = false }
         }
