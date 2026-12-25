@@ -24,8 +24,8 @@ android {
         applicationId = "com.readershell.honlib"
         minSdk = 26
         targetSdk = 34
-        versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 5
-        versionName = (findProperty("versionName") as String?) ?: "0.5.0"
+        versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 6
+        versionName = (findProperty("versionName") as String?) ?: "0.5.1"
         idSuffix?.let { applicationIdSuffix = it }
         // Its own proxy port too, so both apps can be running at once.
         buildConfigField("int", "PROXY_PORT", if (idSuffix != null) "38766" else "38767")

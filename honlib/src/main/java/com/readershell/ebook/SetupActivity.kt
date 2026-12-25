@@ -12,6 +12,7 @@ import com.readershell.core.CloudClient
 import com.readershell.core.Credentials
 import com.readershell.core.WrongServerException
 import okhttp3.Request
+import java.text.Normalizer
 
 /** The library's address and password, and which of its books this device keeps. */
 class SetupActivity : AppCompatActivity() {
@@ -40,7 +41,8 @@ class SetupActivity : AppCompatActivity() {
         }
 
         save.setOnClickListener {
-            val url = address.text.toString().trim().trimEnd('/').let { if (it.contains("://")) it else "https://$it" }
+            val url = addressOf(address.text.toString())
+            address.setText(url)
             val pwd = password.text.toString()
             if (url.length < 12) { status.text = "Enter your library's address."; return@setOnClickListener }
             if (pwd.isEmpty()) { status.text = "Enter your library's password."; return@setOnClickListener }
@@ -55,6 +57,14 @@ class SetupActivity : AppCompatActivity() {
                 }
             }.start()
         }
+    }
+
+    companion object {
+        /** The address as meant. The keyboards of some e-readers type the wide
+         * signs of Chinese, such as a colon that looks almost the same. */
+        fun addressOf(typed: String): String =
+            Normalizer.normalize(typed, Normalizer.Form.NFKC).filterNot { it.isWhitespace() }.replace('\u3002', '.').trimEnd('/')
+                .let { if (it.contains("://")) it else "https://$it" }
     }
 
     /** What is wrong with this address and password, or null. Nothing is stored yet. */
