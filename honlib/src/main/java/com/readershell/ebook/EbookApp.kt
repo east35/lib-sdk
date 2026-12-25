@@ -10,7 +10,6 @@ import android.net.NetworkRequest
 import android.util.Log
 import com.readershell.core.Auth
 import com.readershell.core.CloudClient
-import com.readershell.core.LocalIndex
 import com.readershell.core.ProgressQueue
 import com.readershell.core.ProxyServer
 import com.readershell.core.Reachability
@@ -20,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * Owns the long-lived shell components: config, auth, local index, progress
@@ -30,15 +30,12 @@ class EbookApp : Application() {
 
     lateinit var prefs: SharedPreferences
     lateinit var auth: Auth
-    lateinit var queue: ProgressQueue
-    /** Local copy of journals and passages, and their unsent changes. */
-    lateinit var journalStore: ProgressQueue
 
     var config: EbookConfig? = null
         private set
     var cloud: CloudClient? = null
         private set
-    var index: LocalIndex? = null
+    var shelf: BookShelf? = null
         private set
     var proxy: ProxyServer? = null
         private set
@@ -49,12 +46,16 @@ class EbookApp : Application() {
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** Keeps trying while anything waits, whatever the network says about itself. */
+    private val resend = Resend(ioScope) { router?.run { flushDirty(); isWaiting() } ?: false }
+
+    /** Set by the screen that can ask for a new password. Not on the main thread. */
+    @Volatile var onPasswordRefused: (() -> Unit)? = null
+
     override fun onCreate() {
         super.onCreate()
         prefs = getSharedPreferences("ebook_shell", Context.MODE_PRIVATE)
         auth = Auth(this, namespace = "ebook")
-        queue = ProgressQueue(this, namespace = "ebook")
-        journalStore = ProgressQueue(this, namespace = "ebook_journal")
         // coldStart: promote any bundle downloaded last session before we serve.
         if (isConfigured()) reload(coldStart = true)
         registerConnectivityFlush()
@@ -65,6 +66,28 @@ class EbookApp : Application() {
      * connection, try to push any dirty progress rows and unsent journal
      * changes to cloud. Cheap if nothing's dirty.
      */
+    private fun onUnmeteredNetwork(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        return cm.getNetworkCapabilities(cm.activeNetwork)
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+    }
+
+    /** Download what is missing, after the list changed or a connection came back. */
+    fun saveBooks() {
+        val books = shelf ?: return
+        ioScope.launch { books.sync() }
+    }
+
+    /** Everything worth doing with a connection. False when some of it has to be tried again. */
+    fun syncNow(cancelled: () -> Boolean): Boolean {
+        val r = router ?: return true
+        r.flushDirty()
+        if (cancelled()) return false
+        val listed = r.freshLibrary() != null
+        val saved = shelf?.sync(cancelled) ?: true
+        return listed && saved && !r.isWaiting()
+    }
+
     private fun registerConnectivityFlush() {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val req = NetworkRequest.Builder()
@@ -78,6 +101,7 @@ class EbookApp : Application() {
                         val n = r.flushDirty()
                         if (n > 0) Log.i(TAG, "auto-flushed $n dirty row(s) on connectivity")
                     }
+                    saveBooks()
                     // Regaining connectivity is a natural moment to pull a newer
                     // web bundle. It remains staged until launch or explicit apply.
                     updater?.checkForUpdate()
@@ -106,13 +130,22 @@ class EbookApp : Application() {
         val url = prefs.getString(KEY_CLOUD_URL, null)
             ?: error("reload() called without a cloud URL set")
         val cfg = EbookConfig(url)
-        val c = CloudClient(cfg, auth)
+        val c = CloudClient(cfg, auth, testApp = BuildConfig.TEST_APP, onPasswordRefused = { onPasswordRefused?.invoke() })
         val upd = cfg.appBundleId?.let { WebBundleUpdater(this, c, cfg.cloudBaseUrl, it) }
         if (coldStart) upd?.activatePending()
-        val idx = LocalIndex(cfg).apply {
-            prefs.getString(KEY_LOCAL_ROOT, null)?.takeIf { it.isNotEmpty() }?.let { setRoot(it) }
-        }
-        val r = EbookRouter(this, c, idx, queue, cfg.cloudBaseUrl, journalStore)
+        // Places, journals and books belong to one server. Another address starts
+        // with its own, so that nothing read in one library is sent to another.
+        val space = "server-" + cfg.contentIdFor(url)
+        val home = File(filesDir, space).apply { mkdirs() }
+        // Books can be downloaded again; the space is worth more than another server's copies.
+        filesDir.listFiles { f -> f.name.startsWith("server-") && f != home }?.forEach { File(it, "books").deleteRecursively() }
+        var covers: ((String) -> Unit)? = null
+        val books = BookShelf(File(home, "books"), c, url, mayDownload = ::onUnmeteredNetwork, onSaved = { covers?.invoke(it) })
+        val r = EbookRouter(
+            this, c, books, ProgressQueue(this, "places_$space"), url, ProgressQueue(this, "journal_$space"),
+            ProgressQueue(this, "bookmarks_$space"), home = home, onLibrary = ::saveBooks,
+        )
+        covers = r::saveCover
         // Pin this proxy to one immutable bundle root. If an explicit update is
         // activated while it is running, no request can mix old and new assets;
         // reload() creates the next proxy with the newly active root.
@@ -121,10 +154,13 @@ class EbookApp : Application() {
 
         config = cfg
         cloud = c
-        index = idx
+        shelf = books
         router = r
         proxy = p
         updater = upd
+        r.onWaiting { resend.start(); BackgroundSync.sendLater(this) }
+        ioScope.launch { if (r.isWaiting()) resend.start() }
+        BackgroundSync.keepUp(this)
 
         if (coldStart && upd != null) ioScope.launch {
             if (Reachability.isOnline(this@EbookApp)) upd.checkForUpdate()
@@ -150,7 +186,6 @@ class EbookApp : Application() {
 
     companion object {
         const val KEY_CLOUD_URL = "cloud_url"
-        const val KEY_LOCAL_ROOT = "local_root"
         private const val TAG = "ReaderShellApp"
     }
 }

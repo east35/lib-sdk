@@ -10,9 +10,10 @@
         android:layout_height="wrap_content">
 
         <TextView
+            android:id="@+id/title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Reader Shell setup"
+            android:text="HonLib"
             android:textSize="22sp"
             android:textStyle="bold"
             android:paddingBottom="16dp" />
@@ -20,13 +21,13 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Cloud URL"
+            android:text="Library address"
             android:paddingTop="8dp" />
         <EditText
             android:id="@+id/cloud_url"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="https://ebook.example.com"
+            android:hint="https://honlib.example.com"
             android:inputType="textUri"
             android:importantForAutofill="no" />
 
@@ -42,45 +43,35 @@
             android:inputType="textPassword"
             android:importantForAutofill="no" />
 
-        <Button
-            android:id="@+id/grant_file_access"
+        <CheckBox
+            android:id="@+id/keep_every"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="Grant file access (required)"
-            android:visibility="gone" />
-
+            android:checked="true"
+            android:text="Save every book on this device" />
         <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Local library folder"
-            android:paddingTop="16dp" />
-        <TextView
-            android:id="@+id/local_root_path"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="(not set)"
-            android:textStyle="italic"
-            android:paddingTop="4dp"
-            android:paddingBottom="8dp" />
-        <Button
-            android:id="@+id/pick_folder"
+            android:text="Turn this off to pick books yourself, from the options of each book." />
+        <TextView
+            android:id="@+id/books_status"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Choose folder…" />
+            android:paddingTop="8dp" />
 
         <Button
             android:id="@+id/save"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="24dp"
-            android:text="Save and launch" />
+            android:text="Open library" />
 
         <TextView
             android:id="@+id/status"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:paddingTop="16dp"
-            android:textSize="12sp" />
+            android:accessibilityLiveRegion="polite" />
     </LinearLayout>
 </ScrollView>

@@ -1,12 +1,10 @@
 package com.readershell.ebook
 
 import android.content.Context
-import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.core.app.ApplicationProvider
 import com.readershell.core.AppConfig
-import com.readershell.core.Auth
+import com.readershell.core.Credentials
 import com.readershell.core.CloudClient
-import com.readershell.core.LocalIndex
 import com.readershell.core.ProgressQueue
 import com.readershell.core.ProxyServer
 import okhttp3.MediaType.Companion.toMediaType
@@ -25,6 +23,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.util.Collections
 import java.util.concurrent.TimeUnit
 
@@ -41,7 +41,8 @@ import java.util.concurrent.TimeUnit
  *   GET  /api/journal/sync[?since=]   -> { cursor, full, journals: [], passages: [] }
  *   POST /api/journal/<kind>/<id>     -> { ok, applied, doc }
  */
-@RunWith(AndroidJUnit4::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class)
 class JournalContractTest {
 
     private lateinit var cloud: MockWebServer
@@ -67,7 +68,7 @@ class JournalContractTest {
 
     @Before
     fun setUp() {
-        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
         // Start clean: a cursor or rows from a prior run would hide a regression.
         ctx.getSharedPreferences("ebook_journal", Context.MODE_PRIVATE).edit().clear().commit()
         val journalStore = ProgressQueue(ctx, "journal_contract_test")
@@ -92,9 +93,9 @@ class JournalContractTest {
         cloud.start()
         port = java.net.ServerSocket(0).use { it.localPort }
         val cfg = TestConfig(cloud.url("/").toString().trimEnd('/'), port)
-        val cloudClient = CloudClient(cfg, Auth(ctx, "journal_contract_test"))
+        val cloudClient = CloudClient(cfg, object : Credentials { override val password: String? = null })
         val router = EbookRouter(
-            ctx, cloudClient, LocalIndex(cfg), ProgressQueue(ctx, "journal_contract_progress"),
+            ctx, cloudClient, BookShelf(java.io.File(ctx.filesDir, "books"), cloudClient, cfg.cloudBaseUrl, { true }), ProgressQueue(ctx, "journal_contract_progress"),
             cfg.cloudBaseUrl, journalStore,
         )
         proxy = ProxyServer(ctx, cfg, cloudClient, ctx.assets, router).also { it.start() }

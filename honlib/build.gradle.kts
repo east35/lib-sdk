@@ -24,13 +24,29 @@ android {
         targetSdk = 34
         versionCode = 4
         versionName = "0.4.0"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         idSuffix?.let { applicationIdSuffix = it }
         // Its own proxy port too, so both apps can be running at once.
         buildConfigField("int", "PROXY_PORT", if (idSuffix != null) "38766" else "38765")
+        // A build beside the released one is the test app. It has its own icon and
+        // talks only to a server that says it is a test copy.
+        buildConfigField("boolean", "TEST_APP", "${idSuffix != null}")
+        manifestPlaceholders["appIcon"] = if (idSuffix != null) "@mipmap/ic_launcher_test" else "@mipmap/ic_launcher"
         // Two icons called "HonLib" would be indistinguishable on the launcher.
         manifestPlaceholders["appLabel"] = if (idSuffix != null) "HonLib Test" else "@string/app_name"
         manifestPlaceholders["setupLabel"] = if (idSuffix != null) "HonLib Test Setup" else "@string/setup_name"
+    }
+
+    // The place tests run the real relay against a real HonLib server, on this
+    // computer rather than on a device. HONLIB_PYTHON has to have HonLib's
+    // requirements installed.
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                it.systemProperty("honlib.dir", rootDir.resolve("../HonLib").canonicalPath)
+                it.systemProperty("honlib.python", System.getenv("HONLIB_PYTHON") ?: "python3")
+            }
+        }
     }
 
     buildFeatures {
@@ -121,17 +137,14 @@ afterEvaluate {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core:1.6.1")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     implementation(project(":core"))
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.activity:activity-ktx:1.9.2")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-
-    // Contract tests run on-device: the router needs a real Context
-    // (EncryptedSharedPreferences, SQLite, filesDir), so these are instrumented
-    // (androidTest), not local JVM unit tests. MockWebServer stands in for cloud.
-    androidTestImplementation("androidx.test.ext:junit:1.2.1")
-    androidTestImplementation("androidx.test:runner:1.6.2")
-    androidTestImplementation("com.squareup.okhttp3:okhttp:4.12.0")
-    androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 }

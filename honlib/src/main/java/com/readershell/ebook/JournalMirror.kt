@@ -40,9 +40,16 @@ class JournalMirror(
     private val cloud: CloudClient,
     private val store: ProgressQueue,
     private val cloudBaseUrl: String,
+    /** Tells apart what belongs to different servers. */
+    server: String = "",
 ) {
-    private val prefs = ctx.getSharedPreferences("ebook_journal", Context.MODE_PRIVATE)
+    private val prefs = ctx.getSharedPreferences("ebook_journal_$server", Context.MODE_PRIVATE)
     private val lock = Any()
+
+    /** Called when something has to wait for the server. */
+    @Volatile var onWaiting: (() -> Unit)? = null
+
+    fun isWaiting() = synchronized(lock) { store.dirtyRows().isNotEmpty() }
 
     /**
      * Store a document written by the web UI, then offer it to the server.
@@ -61,6 +68,7 @@ class JournalMirror(
             newer
         }
         val synced = applied && push(key, doc) == Push.DONE
+        if (applied && !synced) onWaiting?.invoke()
         val held = synchronized(lock) { stored(key) } ?: doc
         return JSONObject()
             .put("ok", true)

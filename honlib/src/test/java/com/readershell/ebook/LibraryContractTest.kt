@@ -1,11 +1,10 @@
 package com.readershell.ebook
 
-import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import com.readershell.core.AppConfig
-import com.readershell.core.Auth
+import com.readershell.core.Credentials
 import com.readershell.core.CloudClient
-import com.readershell.core.LocalIndex
 import com.readershell.core.ProgressQueue
 import com.readershell.core.ProxyServer
 import okhttp3.OkHttpClient
@@ -21,6 +20,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -47,13 +48,13 @@ import java.util.concurrent.TimeUnit
  *   POST /api/library/refresh  -> { books: [...], groups: [...] }  (SAME shape)
  *   GET  /api/progress         -> { books: { ... } }
  */
-@RunWith(AndroidJUnit4::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class)
 class LibraryContractTest {
 
     private lateinit var cloud: MockWebServer
     private lateinit var proxy: ProxyServer
     private lateinit var http: OkHttpClient
-    private lateinit var booksRoot: File
     private lateinit var filesDir: File
     private var port = 0
 
@@ -71,29 +72,21 @@ class LibraryContractTest {
 
     @Before
     fun setUp() {
-        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
         filesDir = ctx.filesDir
         // Start clean: stale caches from a prior run must not mask a regression.
         File(filesDir, "library_cache.json").delete()
         File(filesDir, "progress_cache.json").delete()
 
-        // Seed a local library with a couple of fake epubs in a subfolder, so
-        // the offline synthesis path (localLibraryJson) has something to return.
-        booksRoot = File(ctx.cacheDir, "contract_books_${System.nanoTime()}").apply { mkdirs() }
-        File(booksRoot, "Cormac McCarthy").mkdirs()
-        File(booksRoot, "Cormac McCarthy/No Country for Old Men.epub").writeText("fake-epub")
-        File(booksRoot, "Neuromancer.epub").writeText("fake-epub")
-
         cloud = MockWebServer().also { it.start() }
         port = findFreePort()
         val cfg = TestConfig(cloud.url("/").toString().trimEnd('/'), port)
-        val auth = Auth(ctx, "contract_test")
-        val cloudClient = CloudClient(cfg, auth)
-        val index = LocalIndex(cfg).apply { setRoot(booksRoot.absolutePath) }
+        val cloudClient = CloudClient(cfg, object : Credentials { override val password: String? = null })
+        val shelf = BookShelf(File(filesDir, "books"), cloudClient, cfg.cloudBaseUrl, { true })
         val queue = ProgressQueue(ctx, "contract_test")
         queue.all().forEach { queue.delete(it.key) } // drain any leftovers
 
-        val router = EbookRouter(ctx, cloudClient, index, queue, cfg.cloudBaseUrl)
+        val router = EbookRouter(ctx, cloudClient, shelf, queue, cfg.cloudBaseUrl)
         proxy = ProxyServer(ctx, cfg, cloudClient, ctx.assets, router).also { it.start() }
 
         http = OkHttpClient.Builder()
@@ -106,7 +99,6 @@ class LibraryContractTest {
     fun tearDown() {
         runCatching { proxy.stop() }
         runCatching { cloud.shutdown() }
-        booksRoot.deleteRecursively()
         File(filesDir, "library_cache.json").delete()
         File(filesDir, "progress_cache.json").delete()
     }
@@ -115,22 +107,24 @@ class LibraryContractTest {
 
     @Test
     fun library_survivesCloudJunk404() {
+        seeLibraryOnce()
         cloud.enqueueAll(junk404())
         val body = get("/api/library")
         assertLibraryShape(body)
-        assertTrue("offline library must include local books", booksIn(body) >= 2)
+        assertTrue("offline library must include local books", booksIn(body) == 1)
         // And the junk must never be persisted as the cache.
         assertCacheNotPoisoned()
     }
 
     @Test
     fun refresh_returnsLibraryPayload_notStatusObject_whenCloudJunk404() {
+        seeLibraryOnce()
         cloud.enqueueAll(junk404())
         val body = post("/api/library/refresh")
         // The exact bug: refresh returned {"ok":true} and the UI rendered
         // "No EPUBs found". Refresh MUST carry books/groups like /api/library.
         assertLibraryShape(body)
-        assertTrue("refresh must include local books offline", booksIn(body) >= 2)
+        assertTrue("refresh must include local books offline", booksIn(body) == 1)
         assertCacheNotPoisoned()
     }
 
@@ -146,18 +140,20 @@ class LibraryContractTest {
 
     @Test
     fun library_survivesCloudUnreachable() {
+        seeLibraryOnce()
         cloud.shutdown() // nothing answering
         val body = get("/api/library")
         assertLibraryShape(body)
-        assertTrue("offline library must include local books", booksIn(body) >= 2)
+        assertTrue("offline library must include local books", booksIn(body) == 1)
     }
 
     @Test
     fun refresh_survivesCloudUnreachable() {
+        seeLibraryOnce()
         cloud.shutdown()
         val body = post("/api/library/refresh")
         assertLibraryShape(body)
-        assertTrue("refresh must include local books offline", booksIn(body) >= 2)
+        assertTrue("refresh must include local books offline", booksIn(body) == 1)
     }
 
     // --- Happy path: cloud returns a real payload, shape preserved ---
@@ -176,7 +172,7 @@ class LibraryContractTest {
     @Test
     fun progress_resetOnCloud_dropsLocallySyncedProgress() {
         // 1. Read a book: POST progress, cloud accepts (row becomes clean/synced).
-        cloud.enqueueAll(json("""{"ok":true}"""))
+        cloud.enqueueAll(json("""{"ok":true,"entry":{"cfi":"epubcfi(/6/2)","percent":0.5,"last_opened":"2026-07-17T10:00:00.000000Z"}}"""))
         postBody("/api/progress", progressBody("testbook", "2026-07-17T10:00:00.000Z"))
 
         // 2. Progress is reset on the web → cloud no longer lists the book.
@@ -194,7 +190,7 @@ class LibraryContractTest {
     @Test
     fun progress_offlineKeepsLastKnownProgress() {
         // Read a book and sync it, then go offline.
-        cloud.enqueueAll(json("""{"ok":true}"""))
+        cloud.enqueueAll(json("""{"ok":true,"entry":{"cfi":"epubcfi(/6/2)","percent":0.5,"last_opened":"2026-07-17T10:00:00.000000Z"}}"""))
         postBody("/api/progress", progressBody("testbook", "2026-07-17T10:00:00.000Z"))
         cloud.shutdown()
 
@@ -216,7 +212,19 @@ class LibraryContractTest {
         assertTrue("a dirty (unsynced) local write must not be dropped", books.has("pending"))
     }
 
+    @Test
+    fun withoutAnyListTheLibraryIsAnErrorAndNotEmpty() {
+        cloud.enqueueAll(junk404())
+        val body = JSONObject(get("/api/library"))
+        assertTrue("an empty list would look as if every book were gone", !body.has("books") && body.has("error"))
+    }
+
     // --- helpers ---
+
+    private fun seeLibraryOnce() {
+        cloud.enqueueAll(json("""{"folder":"/x","books":[{"id":"abc","title":"Cloud Book"}],"groups":[]}"""))
+        get("/api/library")
+    }
 
     private fun progressBody(id: String, lastOpened: String) =
         """{"book_id":"$id","cfi":"epubcfi(/6/2)","percent":0.5,"last_opened":"$lastOpened"}"""

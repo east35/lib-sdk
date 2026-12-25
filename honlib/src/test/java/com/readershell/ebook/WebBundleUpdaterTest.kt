@@ -1,9 +1,9 @@
 package com.readershell.ebook
 
-import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import com.readershell.core.AppConfig
-import com.readershell.core.Auth
+import com.readershell.core.Credentials
 import com.readershell.core.CloudClient
 import com.readershell.core.ProxyServer
 import com.readershell.core.WebBundleUpdater
@@ -22,6 +22,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
@@ -39,7 +41,8 @@ import java.util.zip.ZipOutputStream
  * two ways a bundle must be REJECTED (bad checksum, shell too old) — against a
  * mock backend so a protocol drift fails here instead of on the device.
  */
-@RunWith(AndroidJUnit4::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class)
 class WebBundleUpdaterTest {
 
     private lateinit var cloud: MockWebServer
@@ -52,21 +55,21 @@ class WebBundleUpdaterTest {
 
     @Before
     fun setUp() {
-        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
         bundlesDir = File(ctx.filesDir, "web-bundles/$appId")
         prefsName = "web_bundle_$appId"
         cleanState(ctx)
 
         cloud = MockWebServer().also { it.start() }
         val cfg = EbookConfig(cloud.url("/").toString().trimEnd('/'))
-        cloudClient = CloudClient(cfg, Auth(ctx, "bundle_test"))
+        cloudClient = CloudClient(cfg, object : Credentials { override val password: String? = null })
         updater = WebBundleUpdater(ctx, cloudClient, cfg.cloudBaseUrl, appId)
     }
 
     @After
     fun tearDown() {
         runCatching { cloud.shutdown() }
-        cleanState(InstrumentationRegistry.getInstrumentation().targetContext)
+        cleanState(ApplicationProvider.getApplicationContext<Context>())
     }
 
     // --- Happy path: download, stage, cold-start activate, then serve ---
@@ -126,7 +129,7 @@ class WebBundleUpdaterTest {
         updater.checkForUpdate()
         updater.activatePending()
 
-        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
         val port = freePort()
         val cfg = object : AppConfig {
             override val cloudBaseUrl = cloud.url("/").toString().trimEnd('/')
@@ -158,7 +161,7 @@ class WebBundleUpdaterTest {
         serve(manifest(oldVersion), oldVersion to oldZip)
         assertTrue(updater.activateLatest())
 
-        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
         val pinnedRoot = updater.activeRoot()
         val oldPort = freePort()
         val oldProxy = testProxy(oldPort) { pinnedRoot }.also { it.start() }
@@ -273,7 +276,7 @@ class WebBundleUpdaterTest {
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     private fun lastResult(): String {
-        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
         return ctx.getSharedPreferences(prefsName, android.content.Context.MODE_PRIVATE)
             .getString("last_result", "") ?: ""
     }
@@ -285,7 +288,7 @@ class WebBundleUpdaterTest {
     }
 
     private fun testProxy(port: Int, webRoot: () -> File?): ProxyServer {
-        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
         val cfg = object : AppConfig {
             override val cloudBaseUrl = cloud.url("/").toString().trimEnd('/')
             override val authPasswordKey = "x"

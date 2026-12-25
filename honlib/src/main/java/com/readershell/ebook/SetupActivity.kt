@@ -1,189 +1,116 @@
 package com.readershell.ebook
 
 import android.content.Intent
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.os.Environment
-import android.provider.DocumentsContract
-import android.provider.Settings
-import android.view.View
-import android.util.Log
+import android.text.format.Formatter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.TextView
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import java.io.File
+import com.readershell.core.CloudClient
+import com.readershell.core.Credentials
+import com.readershell.core.WrongServerException
+import okhttp3.Request
 
+/** The library's address and password, and which of its books this device keeps. */
 class SetupActivity : AppCompatActivity() {
-
-    private var pickedPath: String? = null
-    private lateinit var localRootPath: TextView
-    private lateinit var grantFileAccess: Button
     private lateinit var status: TextView
-
-    /**
-     * SAF folder picker. Returns a tree URI; we convert it to a filesystem path
-     * so LocalIndex (java.io.File-based) can read it directly.
-     */
-    private val pickFolder = registerForActivityResult(
-        ActivityResultContracts.OpenDocumentTree()
-    ) { uri: Uri? ->
-        if (uri == null) return@registerForActivityResult
-        // Persist the permission grant so we can re-read later if we ever
-        // switch to true SAF reads.
-        try {
-            contentResolver.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION,
-            )
-        } catch (e: SecurityException) {
-            Log.w(TAG, "Could not persist URI permission: ${e.message}")
-        }
-        val path = treeUriToFsPath(uri)
-        if (path == null) {
-            localRootPath.text = "Couldn't resolve filesystem path for that folder"
-            return@registerForActivityResult
-        }
-        setPickedPath(path)
-    }
-
-    /**
-     * Record the chosen folder AND persist it immediately. This e-ink device
-     * recreates the setup Activity constantly (orientation/refresh relaunches),
-     * which wipes the transient pickedPath before the user can hit Save — so the
-     * pick would silently never stick. Writing to prefs here makes it survive
-     * recreation; onCreate restores it, and Save just re-confirms it.
-     */
-    private fun setPickedPath(path: String) {
-        pickedPath = path
-        localRootPath.text = path
-        (application as EbookApp).prefs.edit()
-            .putString(EbookApp.KEY_LOCAL_ROOT, path)
-            .apply()
-    }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putString(STATE_PICKED_PATH, pickedPath)
-    }
+    private lateinit var books: TextView
+    private lateinit var every: CheckBox
+    private val app get() = application as EbookApp
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_setup)
-
-        val app = application as EbookApp
-        val cloudUrl = findViewById<EditText>(R.id.cloud_url)
+        findViewById<TextView>(R.id.title).text = applicationInfo.loadLabel(packageManager)
+        val address = findViewById<EditText>(R.id.cloud_url)
         val password = findViewById<EditText>(R.id.password)
-        localRootPath = findViewById(R.id.local_root_path)
+        val save = findViewById<Button>(R.id.save)
         status = findViewById(R.id.status)
-        grantFileAccess = findViewById(R.id.grant_file_access)
-        grantFileAccess.setOnClickListener { openAllFilesAccessSettings() }
+        books = findViewById(R.id.books_status)
+        every = findViewById(R.id.keep_every)
 
-        cloudUrl.setText(app.prefs.getString(EbookApp.KEY_CLOUD_URL, "")?.ifEmpty { BuildConfig.DEFAULT_CLOUD_URL } ?: BuildConfig.DEFAULT_CLOUD_URL)
+        address.setText(app.prefs.getString(EbookApp.KEY_CLOUD_URL, null)?.ifEmpty { null } ?: BuildConfig.DEFAULT_CLOUD_URL)
         password.setText(app.auth.password ?: "")
-        // Restore a folder picked earlier — from a prior save, from the pick
-        // handler's immediate persist, or from an in-flight recreation's state.
-        val restored = savedInstanceState?.getString(STATE_PICKED_PATH)
-            ?: app.prefs.getString(EbookApp.KEY_LOCAL_ROOT, null)
-        restored?.let {
-            pickedPath = it
-            localRootPath.text = it
+        every.setOnClickListener {
+            app.shelf?.keepEvery(every.isChecked)
+            app.saveBooks()
+            showBooks()
         }
 
-        findViewById<Button>(R.id.pick_folder).setOnClickListener {
-            pickFolder.launch(null)
-        }
-
-        findViewById<Button>(R.id.save).setOnClickListener {
-            val url = cloudUrl.text.toString().trim().trimEnd('/')
+        save.setOnClickListener {
+            val url = address.text.toString().trim().trimEnd('/').let { if (it.contains("://")) it else "https://$it" }
             val pwd = password.text.toString()
-            val root = pickedPath
-
-            if (url.isEmpty() || !url.startsWith("http")) {
-                status.text = "Cloud URL must start with http(s)://"; return@setOnClickListener
-            }
-            if (pwd.isEmpty()) {
-                status.text = "Password required"; return@setOnClickListener
-            }
-            if (root.isNullOrEmpty()) {
-                status.text = "Pick a local folder"; return@setOnClickListener
-            }
-            if (!File(root).isDirectory) {
-                status.text = "Folder not readable as a filesystem path: $root"
-                return@setOnClickListener
-            }
-            if (!hasAllFilesAccess()) {
-                status.text = "Grant file access first (button above)."
-                return@setOnClickListener
-            }
-
-            app.prefs.edit()
-                .putString(EbookApp.KEY_CLOUD_URL, url)
-                .putString(EbookApp.KEY_LOCAL_ROOT, root)
-                .apply()
-            app.auth.password = pwd
-            app.reload()
-            Log.i(TAG, "Setup saved. Local index size = ${app.index?.size()}")
-
-            startActivity(Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
-            finish()
+            if (url.length < 12) { status.text = "Enter your library's address."; return@setOnClickListener }
+            if (pwd.isEmpty()) { status.text = "Enter your library's password."; return@setOnClickListener }
+            save.isEnabled = false
+            status.text = "Connecting\u2026"
+            Thread {
+                val problem = check(url, pwd)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    save.isEnabled = true
+                    if (problem != null) status.text = problem else done(url, pwd)
+                }
+            }.start()
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        refreshFileAccessUi()
-    }
-
-    private fun refreshFileAccessUi() {
-        val granted = hasAllFilesAccess()
-        grantFileAccess.visibility = if (granted) View.GONE else View.VISIBLE
-    }
-
-    private fun hasAllFilesAccess(): Boolean =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
-        } else {
-            // On API < 30 there's no "all files access" concept; storage perm
-            // is granted at install time via the manifest entry.
-            true
-        }
-
-    private fun openAllFilesAccessSettings() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-            data = Uri.parse("package:$packageName")
-        }
-        try {
-            startActivity(intent)
+    /** What is wrong with this address and password, or null. Nothing is stored yet. */
+    private fun check(url: String, pwd: String): String? {
+        val cloud = try {
+            CloudClient(EbookConfig(url), object : Credentials { override val password = pwd }, testApp = BuildConfig.TEST_APP)
+        } catch (_: IllegalArgumentException) { return "That isn't an address." }
+        return try {
+            cloud.execute { Request.Builder().url("$url/api/config").build() }.use { resp ->
+                when {
+                    resp.isSuccessful -> null
+                    cloud.passwordRefused -> "The password isn't right."
+                    resp.code == 401 -> "The library asks to wait before trying another password."
+                    else -> "No library answers at that address."
+                }
+            }
+        } catch (e: WrongServerException) {
+            e.message
+        } catch (_: IllegalArgumentException) {
+            "That isn't an address."
         } catch (_: Exception) {
-            startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            "The library can't be reached. Check the address and your connection."
         }
     }
 
-    /**
-     * Convert a SAF tree URI (content://com.android.externalstorage.documents/tree/primary%3ABooks)
-     * into a real filesystem path. Works for the primary external volume that
-     * the Boox library lives on. Non-primary volumes (SD/USB) return a
-     * best-effort path that may not be readable.
-     */
-    private fun treeUriToFsPath(uri: Uri): String? {
-        val docId = try { DocumentsContract.getTreeDocumentId(uri) } catch (_: Exception) { return null }
-        val parts = docId.split(":", limit = 2)
-        val volume = parts.getOrNull(0) ?: return null
-        val rel = parts.getOrNull(1).orEmpty()
-        return when (volume) {
-            "primary" -> "/storage/emulated/0" + if (rel.isEmpty()) "" else "/$rel"
-            else -> "/storage/$volume" + if (rel.isEmpty()) "" else "/$rel"
-        }
+    private fun done(url: String, pwd: String) {
+        app.prefs.edit().putString(EbookApp.KEY_CLOUD_URL, url).apply()
+        app.auth.password = pwd
+        app.reload()
+        startActivity(Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
+        })
+        finish()
     }
 
-    companion object {
-        private const val TAG = "ReaderShellSetup"
-        private const val STATE_PICKED_PATH = "picked_path"
+    // The count goes up while books arrive.
+    private val again = Runnable { showBooks() }
+
+    private fun showBooks() {
+        books.removeCallbacks(again)
+        val s = app.shelf?.status()
+        every.isEnabled = s != null
+        every.isChecked = s?.every ?: true
+        books.text = when {
+            s == null -> ""
+            s.wanted == 0 -> "No books saved on this device yet."
+            else -> "${s.saved} of ${s.wanted} books saved, ${Formatter.formatShortFileSize(this, s.bytes)}." + when (s.state) {
+                BookShelf.State.FULL -> " This device is almost full."
+                BookShelf.State.WAITING_FOR_WIFI -> " The rest will follow on Wi-Fi."
+                BookShelf.State.NO_ANSWER -> " The library stopped answering. It will be tried again."
+                BookShelf.State.DONE -> ""
+            }
+        }
+        if (s != null && s.saved < s.wanted) books.postDelayed(again, 2_000)
     }
+
+    override fun onResume() { super.onResume(); showBooks() }
+    override fun onPause() { books.removeCallbacks(again); super.onPause() }
 }

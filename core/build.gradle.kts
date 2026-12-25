@@ -32,4 +32,7 @@ dependencies {
     // api/ — Request/Response appear in CloudClient's signature; app-modules build their own requests.
     api("com.squareup.okhttp3:okhttp:4.12.0")
     // org.json is ambient on Android; no dep needed.
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }

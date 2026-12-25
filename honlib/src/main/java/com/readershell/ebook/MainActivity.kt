@@ -2,6 +2,7 @@ package com.readershell.ebook
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -200,6 +201,46 @@ class MainActivity : Activity() {
             override fun onUnavailable() { pushOnlineState(false) }
         }
         cm.registerNetworkCallback(req, networkCallback!!)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val app = application as EbookApp
+        app.onPasswordRefused = { mainHandler.post(::askForPassword) }
+        if (app.cloud?.passwordRefused == true) askForPassword() else askAboutGoneBooks()
+    }
+
+    override fun onPause() {
+        (application as EbookApp).onPasswordRefused = null
+        super.onPause()
+    }
+
+    /** Many books vanishing at once may be a mistake on the server, so ask. */
+    private fun askAboutGoneBooks() {
+        val shelf = (application as EbookApp).shelf ?: return
+        val gone = shelf.status().gone
+        if (gone == 0 || asking) return
+        asking = true
+        AlertDialog.Builder(this)
+            .setTitle("$gone books left your library")
+            .setMessage("They are still saved on this device. Remove them here too?")
+            .setPositiveButton("Remove") { _, _ -> shelf.removeGone(true) }
+            .setNegativeButton("Keep them") { _, _ -> shelf.removeGone(false) }
+            .setOnDismissListener { asking = false }
+            .show()
+    }
+
+    private var asking = false
+    private fun askForPassword() {
+        if (asking || isFinishing || isDestroyed) return
+        asking = true
+        AlertDialog.Builder(this)
+            .setTitle("The password was changed")
+            .setMessage("Your library no longer accepts the password saved here. What you read is kept on this device and sent once you enter the new one.")
+            .setPositiveButton("Enter password") { _, _ -> startActivity(Intent(this, SetupActivity::class.java)) }
+            .setNegativeButton("Later", null)
+            .setOnDismissListener { asking = false }
+            .show()
     }
 
     override fun onDestroy() {
