@@ -28,7 +28,8 @@ class ProxyServer(
     private val router: Router,
     /** Active OTA bundle directory, or null to serve APK-baked assets. */
     private val webRoot: () -> File? = { null },
-) : NanoHTTPD("127.0.0.1", config.proxyPort) {
+    port: Int = config.proxyPort,
+) : NanoHTTPD("127.0.0.1", port) {
 
     interface Router {
         /** Return a response, or null to fall through to default handling. */
@@ -120,6 +121,19 @@ class ProxyServer(
     }
 
     companion object {
+        /**
+         * Start on the first port that no other app has. The usual one comes
+         * first, because the pages keep their settings per port. Any free one
+         * comes last: other settings for once are better than no books.
+         */
+        fun startOnFreePort(usual: Int, make: (port: Int) -> ProxyServer): ProxyServer {
+            for (port in listOf(usual, usual + 100, usual + 200, 0)) {
+                try { return make(port).also { it.start() } }
+                catch (e: IOException) { if (port == 0) throw e; Log.w(TAG, "port $port is taken") }
+            }
+            error("unreachable")
+        }
+
         private const val TAG = "ReaderShellProxy"
         fun mimeFor(path: String): String = when (path.substringAfterLast('.').lowercase()) {
             "html", "htm" -> "text/html; charset=utf-8"

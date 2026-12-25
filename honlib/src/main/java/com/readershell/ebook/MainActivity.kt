@@ -93,10 +93,12 @@ class MainActivity : Activity() {
         registerNetworkCallback()
         webView.webChromeClient = WebChromeClient()
 
-        if (savedInstanceState != null) {
-            webView.restoreState(savedInstanceState)
+        val port = app.proxy!!.listeningPort
+        // Another port than before the app was closed: the old address is gone.
+        val back = savedInstanceState?.takeIf { it.getInt("port") == port }
+        if (back != null) {
+            webView.restoreState(back)
         } else {
-            val port = app.config!!.proxyPort
             webView.loadUrl("http://127.0.0.1:$port/")
         }
     }
@@ -134,7 +136,7 @@ class MainActivity : Activity() {
             webView.stopLoading()
             webView.clearCache(true)
             webView.clearHistory()
-            val port = app.config!!.proxyPort
+            val port = app.proxy!!.listeningPort
             webView.loadUrl("http://127.0.0.1:$port/?updated=${System.currentTimeMillis()}")
         }
     }
@@ -309,6 +311,7 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         webView.saveState(outState)
+        (application as EbookApp).proxy?.let { outState.putInt("port", it.listeningPort) }
     }
 
     companion object {

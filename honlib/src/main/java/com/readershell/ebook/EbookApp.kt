@@ -154,7 +154,9 @@ class EbookApp : Application() {
         // activated while it is running, no request can mix old and new assets;
         // reload() creates the next proxy with the newly active root.
         val activeWebRoot = upd?.activeRoot()
-        val p = ProxyServer(this, cfg, c, assets, r, webRoot = { activeWebRoot }).also { it.start() }
+        val p = ProxyServer.startOnFreePort(cfg.proxyPort) { port ->
+            ProxyServer(this, cfg, c, assets, r, webRoot = { activeWebRoot }, port = port)
+        }
 
         config = cfg
         cloud = c
