@@ -5,7 +5,8 @@ loads its existing web UI through an embedded localhost proxy, so the same UI
 works online and offline. Reading progress is queued locally and merged with
 the cloud when reachable. HonLib's highlights and journals are kept in full on
 the device the same way, so they can be made and reviewed with no connection
-and are exchanged with the cloud when it is reachable.
+and are exchanged with the cloud when it is reachable. The HonLib app downloads
+and keeps the books by itself; no other syncing app is needed.
 
 Built for [BOOX](https://shop.boox.com/) e-ink readers that are sometimes
 offline. Backends are unchanged: the shells just sit in front of them.
@@ -39,42 +40,52 @@ The HonLib build path is set in `honlib/build.gradle.kts`; the GaLib path in
 `galib/build.gradle.kts`. Adjust if your sibling layout differs. HonLib is also
 found when this repo is checked out as its `android/` submodule.
 
-### Release builds
+### Releases
 
-A release is signed with a key kept outside the repo and passed in as Gradle
-properties. Environment variables keep the password out of the process list:
+HonLib is installed from the [releases page](https://github.com/east35/lib-sdk/releases)
+with the device's own browser. After that the app looks there itself, a few
+times a day at most, and offers a newer version in the library. It checks the
+file's hash and signer before it opens Android's installer.
 
 ```sh
-ORG_GRADLE_PROJECT_honlibStoreFile=/path/to/honlib-release.jks \
-ORG_GRADLE_PROJECT_honlibStorePassword="$(cat /path/to/honlib-release.pass)" \
-ORG_GRADLE_PROJECT_honlibKeyPassword="$(cat /path/to/honlib-release.pass)" \
-ORG_GRADLE_PROJECT_honlibCloudUrl=https://your.honlib.server \
-./gradlew :honlib:assembleRelease
+NOTES="What changed." scripts/build-apk.sh release   # or: test
+scripts/publish-apk.sh <commit it was built from>
 ```
 
-The key alias defaults to `honlib` (`honlibKeyAlias` overrides it). Without
-`honlibStoreFile` the release APK is left unsigned. Android only installs an
-update signed with the same key as the app it replaces, so keep the key and
-its password backed up. Bump `versionCode` and `versionName` in
-`honlib/build.gradle.kts` for each release.
+The first builds and signs an APK in `dist/`, with a small JSON file that tells
+the app about it. The second puts both on the releases page. Bump `versionCode`
+and `versionName` in `honlib/build.gradle.kts` for each release; "test" and
+"release" are separate apps with releases of their own.
+
+The signing key stays on the computer that builds, in `~/.keystores` or wherever
+`HONLIB_KEYS` points, and never on GitHub. Android only installs an update signed
+with the same key as the app it replaces, so keep the key and its password backed
+up. Without the key, `./gradlew :honlib:assembleRelease` makes an unsigned APK.
+
+Up to version 0.4.0 the app was `com.readershell.ebook`. Newer versions are
+`com.readershell.honlib` and install beside it.
 
 ### Test builds beside an installed app
-
-A locally signed build cannot update an app that was signed elsewhere, and
-uninstalling that app to make room discards its settings and unsynced
-progress. To try a build on a device that already has HonLib:
 
 ```sh
 ./gradlew :honlib:installDebug -PidSuffix=.dev -PcloudUrl=http://127.0.0.1:8765
 adb reverse tcp:8765 tcp:8765
 ```
 
-`-PidSuffix` installs it as a separate app, "HonLib Test", with its own data
-and its own proxy port. `-PcloudUrl` pre-fills the setup screen; with
-`adb reverse` the device reaches a HonLib server running on the build machine
-over USB (cleartext is permitted to 127.0.0.1 only). Pass the same `-PidSuffix`
-to `:honlib:connectedDebugAndroidTest`, which otherwise uninstalls
-`com.readershell.ebook` when it finishes.
+`-PidSuffix` makes it a separate app, "HonLib Test", with its own icon and data.
+It only talks to a HonLib that runs with `EBOOK_LIB_TEST_COPY=1`, and the real
+app refuses such a copy, so test places never mix with real ones. `-PcloudUrl`
+pre-fills the setup screen; with `adb reverse` the device reaches a HonLib server
+on the build machine over USB (cleartext is permitted to 127.0.0.1 only).
+
+### Tests
+
+```sh
+HONLIB_PYTHON=../HonLib/.venv/bin/python ./gradlew :core:testDebugUnitTest :honlib:testDebugUnitTest
+```
+
+They run on the computer, against a real HonLib server from `../HonLib`, so
+`HONLIB_PYTHON` has to be a Python with HonLib's requirements.
 
 ## Settings UI
 
